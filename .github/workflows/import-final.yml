@@ -1,0 +1,47 @@
+name: Import final Unity project
+on:
+  push:
+    branches: [import-final-project]
+permissions:
+  contents: write
+jobs:
+  import:
+    if: github.repository == 'anikethpawar1/City-Hiughway-Dodger-game'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: import-final-project
+          fetch-depth: 0
+      - name: Verify and publish Unity project
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          asset_id=$(gh api --paginate repos/anikethpawar1/City-Hiughway-Dodger-game/releases --jq '.[] | select(.draft and .name == "Temporary Unity import") | .assets[] | select(.name == "final-project.zip") | .id')
+          test -n "$asset_id"
+          gh api -H 'Accept: application/octet-stream' "repos/anikethpawar1/City-Hiughway-Dodger-game/releases/assets/$asset_id" > "$RUNNER_TEMP/project.zip"
+          echo "ad382e2dff794e99fefaa1b6f90be647597d962cf1e285ebda30e280013b02a8  $RUNNER_TEMP/project.zip" | sha256sum -c -
+          git checkout --detach f5fd18a53e5b9c6e4cab5168c297de89af006268
+          python3 - "$RUNNER_TEMP/project.zip" <<'PY'
+          import pathlib, sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as archive:
+              files = [f for f in archive.infolist() if not f.is_dir()]
+              assert len(files) == 629 and sum(f.file_size for f in files) == 265105812
+              for f in files:
+                  dest = pathlib.Path(f.filename)
+                  assert not dest.is_absolute() and '..' not in dest.parts and '.git' not in dest.parts
+                  assert dest.parts[0] in ('Assets','Packages','ProjectSettings') or str(dest) == '.gitignore'
+                  dest.parent.mkdir(parents=True, exist_ok=True)
+                  with dest.open('xb') as out: out.write(archive.read(f))
+          PY
+          git read-tree --empty
+          git -c core.autocrlf=false add -f -- Assets Packages ProjectSettings .gitignore
+          tree=$(git write-tree)
+          echo "Project tree: $tree"
+          test "$tree" = fe58a3ab1c3dcf2acb1fd410eb47e51548151c09
+          git restore --staged --source=HEAD -- README.md
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -q -m 'Add City Hiughway Dodger Unity project'
+          git push origin HEAD:refs/heads/main
